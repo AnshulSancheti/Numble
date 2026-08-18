@@ -28,6 +28,8 @@ android/**/build/
 npm-debug.*
 yarn-debug.*
 yarn-error.*
+*.cpuprofile
+.wrangler/
 
 # macOS
 .DS_Store

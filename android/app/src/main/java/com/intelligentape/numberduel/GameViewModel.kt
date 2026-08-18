@@ -66,6 +66,8 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         mutableState.update {
             it.copy(session = result.session, snapshot = result.snapshot, error = null)
         }
+        val snapshot = socketClient.resumeSession(result.session)
+        mutableState.update { it.copy(snapshot = snapshot) }
     }
 
     fun join(roomCode: String, displayName: String) = runBusy {
@@ -74,6 +76,8 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         mutableState.update {
             it.copy(session = result.session, snapshot = result.snapshot, error = null)
         }
+        val snapshot = socketClient.resumeSession(result.session)
+        mutableState.update { it.copy(snapshot = snapshot) }
     }
 
     fun lockSecret(secret: String) {
@@ -166,7 +170,11 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 operation()
             } catch (error: Exception) {
                 mutableState.update { it.copy(error = error.userMessage()) }
-                if (error.isTerminalSessionError()) endLocalSession(error.userMessage())
+                if (error.isTerminalSessionError()) {
+                    endLocalSession(error.userMessage())
+                } else if (mutableState.value.session != null) {
+                    scheduleReconnect()
+                }
             } finally {
                 mutableState.update { it.copy(busy = false) }
             }

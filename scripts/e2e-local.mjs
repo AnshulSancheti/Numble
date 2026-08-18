@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 
 import { WebSocket } from 'ws';
-
-import { createNumberDuelServer } from '../server/gameServer.mjs';
 
 class TestClient {
   constructor(socket) {
@@ -27,13 +26,21 @@ class TestClient {
     });
   }
 
-  static async connect(url) {
+  static async connect(url, session) {
     const socket = new WebSocket(url);
     await new Promise((resolve, reject) => {
       socket.once('open', resolve);
       socket.once('error', reject);
     });
-    return new TestClient(socket);
+    const client = new TestClient(socket);
+    if (session) {
+      await client.request('resume_game', {
+        gameId: session.gameId,
+        playerId: session.playerId,
+        sessionToken: session.sessionToken,
+      });
+    }
+    return client;
   }
 
   request(type, fields = {}) {
@@ -58,10 +65,65 @@ class TestClient {
   }
 }
 
-const gameServer = createNumberDuelServer({ host: '127.0.0.1', port: 0 });
-const address = await gameServer.listen();
-assert.equal(typeof address, 'object');
-const websocketUrl = `ws://127.0.0.1:${address.port}/ws`;
+const configuredUrl = process.env.NUMBER_DUEL_E2E_URL?.replace(/\/$/, '');
+const baseUrl = configuredUrl ?? 'http://127.0.0.1:8787';
+let localServer = null;
+
+async function waitForHealth() {
+  let lastError;
+  for (let attempt = 0; attempt < 60; attempt += 1) {
+    try {
+      const response = await fetch(`${baseUrl}/health`);
+      if (response.ok) return;
+      lastError = new Error(`Health check returned ${response.status}`);
+    } catch (error) {
+      lastError = error;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  throw lastError ?? new Error('The local Worker did not become ready.');
+}
+
+async function post(path, body) {
+  const response = await fetch(`${baseUrl}${path}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const payload = await response.json();
+  if (!response.ok) {
+    throw Object.assign(new Error(payload.error?.message ?? 'Game request failed'), {
+      code: payload.error?.code,
+      status: response.status,
+    });
+  }
+  return payload;
+}
+
+function roomSocketUrl(roomCode) {
+  const url = new URL(baseUrl);
+  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+  url.pathname = `/rooms/${roomCode}/ws`;
+  return url.toString();
+}
+
+if (!configuredUrl) {
+  localServer = spawn(
+    process.execPath,
+    ['node_modules/wrangler/bin/wrangler.js', 'dev', '--local', '--port', '8787'],
+    { cwd: new URL('..', import.meta.url), stdio: ['ignore', 'pipe', 'pipe'] },
+  );
+  let output = '';
+  localServer.stdout.on('data', (chunk) => {
+    output += chunk.toString();
+  });
+  localServer.stderr.on('data', (chunk) => {
+    output += chunk.toString();
+  });
+  localServer.on('exit', (code) => {
+    if (code && code !== 0) process.stderr.write(output);
+  });
+}
 
 let first;
 let second;
@@ -69,24 +131,27 @@ let resumedFirst;
 let invalidSessionClient;
 
 try {
-  const healthResponse = await fetch(`http://127.0.0.1:${address.port}/health`);
+  await waitForHealth();
+  const healthResponse = await fetch(`${baseUrl}/health`);
   assert.equal(healthResponse.status, 200);
-  assert.deepEqual(await healthResponse.json(), { ok: true, activeRooms: 0 });
+  assert.deepEqual(await healthResponse.json(), {
+    ok: true,
+    service: 'number-duel-server',
+  });
 
-  first = await TestClient.connect(websocketUrl);
-  second = await TestClient.connect(websocketUrl);
-
-  const created = await first.request('create_game', { displayName: 'Ada' });
+  const created = await post('/rooms', { displayName: 'Ada' });
   assert.match(created.roomCode, /^[A-HJ-NP-Z2-9]{6}$/);
   assert.equal(created.snapshot.game.status, 'waiting');
   assert.ok(created.sessionToken.length >= 40);
+  const websocketUrl = roomSocketUrl(created.roomCode);
+  first = await TestClient.connect(websocketUrl, created);
 
-  const joined = await second.request('join_game', {
-    roomCode: created.roomCode,
+  const joined = await post(`/rooms/${created.roomCode}/join`, {
     displayName: 'Linus',
   });
   assert.equal(joined.gameId, created.gameId);
   assert.equal(joined.snapshot.game.status, 'choosing');
+  second = await TestClient.connect(websocketUrl, joined);
 
   await first.request('set_secret', { gameId: created.gameId, secret: '1926' });
   await second.request('set_secret', { gameId: created.gameId, secret: '5738' });
@@ -115,12 +180,8 @@ try {
 
   await first.close();
   first = null;
-  resumedFirst = await TestClient.connect(websocketUrl);
-  const resumed = await resumedFirst.request('resume_game', {
-    gameId: created.gameId,
-    playerId: created.playerId,
-    sessionToken: created.sessionToken,
-  });
+  resumedFirst = await TestClient.connect(websocketUrl, created);
+  const resumed = await resumedFirst.request('get_snapshot', { gameId: created.gameId });
   assert.equal(resumed.snapshot.mySecret, '1926');
   assert.equal(resumed.snapshot.game.status, 'playing');
 
@@ -163,13 +224,25 @@ try {
   assert.equal(rematchResult.snapshot.mySecret, null);
 
   await resumedFirst.request('leave_game', { gameId: created.gameId });
-  assert.equal(gameServer.activeRoomCount, 0);
-  console.log('WebSocket multiplayer flow passed:', created.roomCode);
+  await assert.rejects(
+    post(`/rooms/${created.roomCode}/join`, { displayName: 'Grace' }),
+    (error) => error.code === 'ROOM_NOT_FOUND' && error.status === 404,
+  );
+  console.log(`Hosted room flow passed at ${baseUrl}:`, created.roomCode);
 } finally {
   await Promise.allSettled(
     [first, second, resumedFirst, invalidSessionClient]
       .filter(Boolean)
       .map((client) => client.close()),
   );
-  await gameServer.close();
+  if (localServer) {
+    localServer.kill('SIGTERM');
+    await new Promise((resolve) => {
+      const timeout = setTimeout(resolve, 2_000);
+      localServer.once('exit', () => {
+        clearTimeout(timeout);
+        resolve();
+      });
+    });
+  }
 }
