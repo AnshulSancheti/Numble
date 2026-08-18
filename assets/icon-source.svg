@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <rect width="1024" height="1024" fill="#101828"/>
+  <circle cx="880" cy="110" r="250" fill="#6956E8" opacity="0.38"/>
+  <circle cx="90" cy="940" r="260" fill="#D9FF68" opacity="0.26"/>
+  <g transform="translate(108 394)">
+    <rect x="0" y="0" width="178" height="220" rx="36" fill="#FFFEF8" transform="rotate(-3 89 110)"/>
+    <rect x="202" y="0" width="178" height="220" rx="36" fill="#FFFEF8" transform="rotate(2 291 110)"/>
+    <rect x="404" y="0" width="178" height="220" rx="36" fill="#FFFEF8" transform="rotate(-2 493 110)"/>
+    <rect x="606" y="0" width="178" height="220" rx="36" fill="#6956E8" transform="rotate(3 695 110)"/>
+    <g font-family="DejaVu Sans, sans-serif" font-size="104" font-weight="900" text-anchor="middle">
+      <text x="89" y="148" fill="#101828">N</text>
+      <text x="291" y="148" fill="#101828">U</text>
+      <text x="493" y="148" fill="#101828">M</text>
+      <text x="695" y="148" fill="#FFFFFF">4</text>
+    </g>
+  </g>
+</svg>

@@ -32,6 +32,10 @@ yarn-error.*
 
 # local env files
 .env*.local
+.env
+
+# distributable Android binaries (publish separately)
+public/downloads/*.apk
 
 # typescript
 *.tsbuildinfo
