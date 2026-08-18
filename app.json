@@ -3,24 +3,9 @@
     "name": "Number Duel",
     "slug": "number-duel",
     "version": "1.0.0",
-    "scheme": "numberduel",
-    "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "backgroundColor": "#F4F1E8",
-    "ios": {
-      "supportsTablet": true,
-      "bundleIdentifier": "com.intelligentape.numberduel"
-    },
-    "android": {
-      "package": "com.intelligentape.numberduel",
-      "versionCode": 1,
-      "adaptiveIcon": {
-        "backgroundColor": "#101828",
-        "foregroundImage": "./assets/android-icon-foreground.png"
-      },
-      "predictiveBackGestureEnabled": false
-    },
     "web": {
       "favicon": "./assets/favicon.png",
       "bundler": "metro",

@@ -11,6 +11,9 @@ expo-env.d.ts
 
 # Native
 .kotlin/
+android/.gradle/
+android/local.properties
+android/**/build/
 *.orig.*
 *.jks
 *.p8
@@ -42,4 +45,3 @@ public/downloads/*.apk
 
 # generated native folders
 /ios
-/android

@@ -15,9 +15,6 @@ For local web development, the example value works as written:
 EXPO_PUBLIC_GAME_SERVER_URL=ws://localhost:8080/ws
 ```
 
-For Expo Go on a physical phone, replace `localhost` with the development computer's LAN address,
-for example `ws://192.168.1.20:8080/ws`. The phone and computer must be on the same network.
-
 ## 2. Run the game
 
 Start the in-memory room server:
@@ -26,14 +23,14 @@ Start the in-memory room server:
 npm run server:dev
 ```
 
-In a second terminal, start the Expo app:
+In a second terminal, start the browser client:
 
 ```bash
 npm run web
 ```
 
-To use Expo Go instead, run `npx expo start` and open its QR code. Use two browsers or devices to
-test a complete game. The server exposes a health check at `http://localhost:8080/health`.
+Use two browser windows, or one browser and the native Android app, to test a complete game. The
+server exposes a health check at `http://localhost:8080/health`.
 
 ## 3. Deploy the WebSocket server
 
@@ -53,25 +50,49 @@ Set these optional server environment variables when needed:
 Use one server instance. Room state is in memory, so multiple independent instances cannot see one
 another's room codes. A server restart or deployment clears active games by design.
 
-Public websites and release APKs must use a TLS endpoint such as:
+Public websites must use a TLS endpoint such as:
 
 ```dotenv
 EXPO_PUBLIC_GAME_SERVER_URL=wss://game.example.com/ws
 ```
 
-Set this value before exporting the website or building the APK because Expo embeds
-`EXPO_PUBLIC_` values into the client bundle.
+Set this value before exporting the website because Expo embeds `EXPO_PUBLIC_` values into the
+browser bundle.
 
-## 4. Build a directly installable Android APK
+## 4. Build the native Android app
+
+The Android project requires Android SDK 36 and JDK 17 or newer. It uses its own Gradle wrapper and
+does not use Expo Go, React Native, EAS, or Node.js.
+
+The debug build defaults to `ws://10.0.2.2:8080/ws`, which reaches the development computer from an
+Android emulator:
 
 ```bash
-npm install --global eas-cli
-eas login
-eas build --platform android --profile production-apk
+cd android
+./gradlew assembleDebug
 ```
 
-Keep the Expo-managed Android signing keystore for future releases. Android updates must use the
-same package name and signing key.
+The resulting APK is `android/app/build/outputs/apk/debug/app-debug.apk`.
+
+For a physical Android phone, use the development computer's LAN address. The phone and computer
+must be on the same network:
+
+```bash
+cd android
+./gradlew assembleDebug -PNUMBER_DUEL_SERVER_URL=ws://192.168.1.20:8080/ws
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+For production, provide a public TLS WebSocket endpoint and configure release signing in Android
+Studio or the Gradle signing configuration used by your deployment environment:
+
+```bash
+cd android
+./gradlew assembleRelease -PNUMBER_DUEL_SERVER_URL=wss://game.example.com/ws
+```
+
+Keep the same signing keystore for every update. Release builds reject cleartext `ws://` traffic;
+debug builds allow it for local development.
 
 ## 5. Publish the website and APK
 
@@ -94,4 +115,6 @@ npm run typecheck
 npm test
 npm run test:e2e:local
 npm run export:web
+cd android
+./gradlew testDebugUnitTest lintDebug assembleDebug
 ```
