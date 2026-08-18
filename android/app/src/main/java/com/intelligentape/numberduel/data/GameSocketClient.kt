@@ -12,11 +12,15 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
@@ -44,18 +48,28 @@ class GameSocketClient(
     @Volatile
     private var socket: WebSocket? = null
 
-    suspend fun create(displayName: String): SessionResult =
-        request("create_game", JSONObject().put("displayName", displayName)).toSessionResult()
+    @Volatile
+    private var activeRoomCode: String? = null
 
-    suspend fun join(roomCode: String, displayName: String): SessionResult =
-        request(
-            "join_game",
-            JSONObject()
-                .put("roomCode", roomCode.trim().uppercase())
-                .put("displayName", displayName),
+    suspend fun create(displayName: String): SessionResult {
+        disconnect()
+        return post("/rooms", JSONObject().put("displayName", displayName)).toSessionResult()
+    }
+
+    suspend fun join(roomCode: String, displayName: String): SessionResult {
+        disconnect()
+        val normalizedRoomCode = roomCode.trim().uppercase()
+        return post(
+            "/rooms/$normalizedRoomCode/join",
+            JSONObject().put("displayName", displayName),
         ).toSessionResult()
+    }
 
     suspend fun resumeSession(session: GameSession): GameSnapshot {
+        if (activeRoomCode != session.roomCode) {
+            disconnect()
+            activeRoomCode = session.roomCode
+        }
         val result = request(
             "resume_game",
             JSONObject()
@@ -99,6 +113,7 @@ class GameSocketClient(
     fun disconnect() {
         val current = socket
         socket = null
+        activeRoomCode = null
         current?.close(1000, "Client closed")
         failPending(Exception("The game connection was closed."))
     }
@@ -110,7 +125,8 @@ class GameSocketClient(
     }
 
     private suspend fun request(type: String, fields: JSONObject): JSONObject? {
-        val activeSocket = ensureConnected()
+        val roomCode = activeRoomCode ?: throw Exception("No active room session.")
+        val activeSocket = ensureConnected(roomCode)
         val requestId = "android-${System.currentTimeMillis()}-${requestCounter.getAndIncrement()}"
         val result = CompletableDeferred<JSONObject?>()
         pendingRequests[requestId] = result
@@ -130,14 +146,14 @@ class GameSocketClient(
         }
     }
 
-    private suspend fun ensureConnected(): WebSocket = connectionMutex.withLock {
+    private suspend fun ensureConnected(roomCode: String): WebSocket = connectionMutex.withLock {
         socket?.let { return it }
         if (!serverUrl.startsWith("ws://") && !serverUrl.startsWith("wss://")) {
             throw Exception("Configure NUMBER_DUEL_SERVER_URL with a ws:// or wss:// endpoint.")
         }
 
         kotlinx.coroutines.suspendCancellableCoroutine { continuation ->
-            val request = Request.Builder().url(serverUrl).build()
+            val request = Request.Builder().url("${serverUrl.trimEnd('/')}/rooms/$roomCode/ws").build()
             lateinit var candidate: WebSocket
             candidate = client.newWebSocket(request, object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
@@ -210,6 +226,37 @@ class GameSocketClient(
     private fun failPending(error: Exception) {
         pendingRequests.values.forEach { it.completeExceptionally(error) }
         pendingRequests.clear()
+    }
+
+    private suspend fun post(path: String, fields: JSONObject): JSONObject = withContext(Dispatchers.IO) {
+        if (!serverUrl.startsWith("ws://") && !serverUrl.startsWith("wss://")) {
+            throw Exception(
+                "Configure NUMBER_DUEL_SERVER_URL with a ws:// or wss:// server base URL.",
+            )
+        }
+        val httpBase = when {
+            serverUrl.startsWith("wss://") -> "https://${serverUrl.removePrefix("wss://")}"
+            else -> "http://${serverUrl.removePrefix("ws://")}"
+        }.trimEnd('/')
+        val body = fields.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
+        val request = Request.Builder()
+            .url("$httpBase$path")
+            .post(body)
+            .build()
+
+        client.newCall(request).execute().use { response ->
+            val payload = runCatching { JSONObject(response.body.string()) }
+                .getOrElse { throw Exception("The game server returned an invalid response.") }
+            if (!response.isSuccessful) {
+                val error = payload.optJSONObject("error")
+                throw GameServerException(
+                    code = error?.optString("code") ?: "SERVER_ERROR",
+                    message = error?.optString("message")
+                        ?: "The game server could not process that request.",
+                )
+            }
+            payload
+        }
     }
 
     private fun JSONObject?.toSessionResult(): SessionResult {

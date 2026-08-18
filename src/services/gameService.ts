@@ -188,6 +188,53 @@ function isTerminalSessionError(error: unknown): error is GameServerError {
   return error instanceof GameServerError && TERMINAL_SESSION_CODES.has(error.code);
 }
 
+function endpointUrl(path: string, websocket: boolean): string {
+  const url = new URL(configuredUrl);
+  url.protocol = websocket
+    ? url.protocol === 'wss:'
+      ? 'wss:'
+      : 'ws:'
+    : url.protocol === 'wss:'
+      ? 'https:'
+      : 'http:';
+  url.pathname = `${url.pathname.replace(/\/$/, '')}${path}`;
+  url.search = '';
+  url.hash = '';
+  return url.toString();
+}
+
+async function postJson(path: string, fields: JsonObject): Promise<unknown> {
+  if (!hasGameServerConfig) {
+    throw new Error('Set EXPO_PUBLIC_GAME_SERVER_URL to a ws:// or wss:// server base URL.');
+  }
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  try {
+    const response = await fetch(endpointUrl(path, false), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(fields),
+      signal: controller.signal,
+    });
+    const raw: unknown = await response.json();
+    if (response.ok) return raw;
+    const errorBody = asObject(raw, 'error response');
+    const rawError = asObject(errorBody.error, 'error');
+    throw new GameServerError(
+      stringValue(rawError.code, 'error code'),
+      stringValue(rawError.message, 'error message'),
+    );
+  } catch (error) {
+    if (error instanceof GameServerError) throw error;
+    if (error instanceof Error && error.name === 'AbortError') {
+      throw new Error('The game server took too long to respond.');
+    }
+    throw new Error('Could not connect to the Number Duel game server.');
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 function scheduleReconnect() {
   if (!activeSession || reconnectTimer || resumePromise) return;
   const delay = Math.min(1_000 * 2 ** reconnectAttempt, 10_000);
@@ -259,9 +306,13 @@ function connect(): Promise<WebSocket> {
   }
   if (socket?.readyState === WebSocket.OPEN) return Promise.resolve(socket);
   if (connectPromise) return connectPromise;
+  const session = activeSession;
+  if (!session) return Promise.reject(new Error('No active room session.'));
 
   const connection = new Promise<WebSocket>((resolve, reject) => {
-    const nextSocket = new WebSocket(configuredUrl);
+    const nextSocket = new WebSocket(
+      endpointUrl(`/rooms/${encodeURIComponent(session.roomCode)}/ws`, true),
+    );
     let opened = false;
 
     nextSocket.onopen = () => {
@@ -363,10 +414,10 @@ async function prepareForNewSession() {
 
 export async function createGame(displayName: string): Promise<CreateGameResult> {
   await prepareForNewSession();
-  const result = mapSessionResult(await request('create_game', { displayName }));
+  const result = mapSessionResult(await postJson('/rooms', { displayName }));
   activeSession = result;
-  authenticated = true;
   emitSnapshot(result.snapshot);
+  await ensureAuthenticated();
   return result;
 }
 
@@ -375,10 +426,13 @@ export async function joinGame(
   displayName: string,
 ): Promise<CreateGameResult> {
   await prepareForNewSession();
-  const result = mapSessionResult(await request('join_game', { roomCode, displayName }));
+  const normalizedRoomCode = roomCode.trim().toUpperCase();
+  const result = mapSessionResult(
+    await postJson(`/rooms/${encodeURIComponent(normalizedRoomCode)}/join`, { displayName }),
+  );
   activeSession = result;
-  authenticated = true;
   emitSnapshot(result.snapshot);
+  await ensureAuthenticated();
   return result;
 }
 

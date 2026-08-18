@@ -20,16 +20,21 @@
     "ws": "8.21.3"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "^4.20260702.1",
     "@types/react": "~19.2.2",
     "typescript": "~6.0.3",
-    "vitest": "4.1.10"
+    "vitest": "4.1.10",
+    "wrangler": "^4.107.0"
   },
   "scripts": {
     "start": "expo start --web",
     "web": "expo start --web",
-    "server": "node server/index.mjs",
-    "server:dev": "node --watch server/index.mjs",
+    "server": "wrangler dev",
+    "server:dev": "wrangler dev",
+    "deploy:server": "wrangler deploy",
+    "types:worker": "wrangler types",
     "typecheck": "tsc --noEmit",
+    "typecheck:worker": "tsc -p worker/tsconfig.json",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e:local": "node scripts/e2e-local.mjs",

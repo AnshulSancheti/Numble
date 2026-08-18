@@ -12,12 +12,12 @@ cp .env.example .env
 For local web development, the example value works as written:
 
 ```dotenv
-EXPO_PUBLIC_GAME_SERVER_URL=ws://localhost:8080/ws
+EXPO_PUBLIC_GAME_SERVER_URL=ws://localhost:8787
 ```
 
 ## 2. Run the game
 
-Start the in-memory room server:
+Start the Cloudflare Worker and local Durable Object runtime:
 
 ```bash
 npm run server:dev
@@ -30,41 +30,51 @@ npm run web
 ```
 
 Use two browser windows, or one browser and the native Android app, to test a complete game. The
-server exposes a health check at `http://localhost:8080/health`.
+server exposes a health check at `http://localhost:8787/health`.
 
-## 3. Deploy the WebSocket server
+## 3. Deploy the hosted room server
 
-Run this repository on a Node.js host that supports long-lived WebSocket connections:
+Log in to Cloudflare once, then deploy the Worker and its SQLite-backed Durable Object:
 
 ```bash
-npm install --omit=dev
-PORT=8080 npm run server
+npx wrangler login
+npm run deploy:server
 ```
 
-Set these optional server environment variables when needed:
+The current production deployment is:
 
-- `ROOM_TTL_MS`: room inactivity lifetime in milliseconds; default is two hours.
-- `GAME_ALLOWED_ORIGINS`: comma-separated browser origins allowed to connect. Native clients,
-  which may omit the `Origin` header, continue to work.
+```text
+https://number-duel-server.shivam-a7d.workers.dev
+```
 
-Use one server instance. Room state is in memory, so multiple independent instances cannot see one
-another's room codes. A server restart or deployment clears active games by design.
-
-Public websites must use a TLS endpoint such as:
+Set the same base address with the `wss://` scheme in the clients. Do not add `/ws`; each client
+appends its own room-specific path:
 
 ```dotenv
-EXPO_PUBLIC_GAME_SERVER_URL=wss://game.example.com/ws
+EXPO_PUBLIC_GAME_SERVER_URL=wss://number-duel-server.shivam-a7d.workers.dev
 ```
 
-Set this value before exporting the website because Expo embeds `EXPO_PUBLIC_` values into the
-browser bundle.
+To exercise the deployed endpoint with the complete two-player protocol test:
+
+```bash
+NUMBER_DUEL_E2E_URL=https://number-duel-server.shivam-a7d.workers.dev \
+  npm run test:e2e:local
+```
+
+The non-secret values in `wrangler.jsonc` control room inactivity lifetime and browser origins.
+Set a comma-separated `ALLOWED_ORIGINS` value before a public website launch instead of `*` if the
+API should accept browser requests only from specific sites. Native clients may omit `Origin`.
+
+Cloudflare's Workers Free plan supports SQLite-backed Durable Objects. Hibernating WebSockets let
+idle rooms sleep without disconnecting players or accruing billable duration. Check Cloudflare's
+current Durable Objects pricing before a large public launch.
 
 ## 4. Build the native Android app
 
 The Android project requires Android SDK 36 and JDK 17 or newer. It uses its own Gradle wrapper and
 does not use Expo Go, React Native, EAS, or Node.js.
 
-The debug build defaults to `ws://10.0.2.2:8080/ws`, which reaches the development computer from an
+The debug build defaults to `ws://10.0.2.2:8787`, which reaches the development computer from an
 Android emulator:
 
 ```bash
@@ -74,21 +84,29 @@ cd android
 
 The resulting APK is `android/app/build/outputs/apk/debug/app-debug.apk`.
 
-For a physical Android phone, use the development computer's LAN address. The phone and computer
-must be on the same network:
+For a local physical-device test, use the development computer's LAN address:
 
 ```bash
 cd android
-./gradlew assembleDebug -PNUMBER_DUEL_SERVER_URL=ws://192.168.1.20:8080/ws
+./gradlew assembleDebug -PNUMBER_DUEL_SERVER_URL=ws://192.168.1.20:8787
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-For production, provide a public TLS WebSocket endpoint and configure release signing in Android
-Studio or the Gradle signing configuration used by your deployment environment:
+For a laptop-free build, embed the public Worker endpoint. Wi-Fi and mobile data both work:
 
 ```bash
 cd android
-./gradlew assembleRelease -PNUMBER_DUEL_SERVER_URL=wss://game.example.com/ws
+./gradlew assembleDebug \
+  -PNUMBER_DUEL_SERVER_URL=wss://number-duel-server.shivam-a7d.workers.dev
+```
+
+For a stable production release, configure release signing in Android Studio or the Gradle signing
+configuration used by your deployment environment:
+
+```bash
+cd android
+./gradlew assembleRelease \
+  -PNUMBER_DUEL_SERVER_URL=wss://number-duel-server.shivam-a7d.workers.dev
 ```
 
 Keep the same signing keystore for every update. Release builds reject cleartext `ws://` traffic;
@@ -112,6 +130,7 @@ an APK; they can use the browser version instead.
 
 ```bash
 npm run typecheck
+npm run typecheck:worker
 npm test
 npm run test:e2e:local
 npm run export:web

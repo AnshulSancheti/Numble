@@ -26,7 +26,7 @@ android {
             buildConfigField(
                 "String",
                 "GAME_SERVER_URL",
-                "\"${serverUrl.orElse("ws://10.0.2.2:8080/ws").get()}\"",
+                "\"${serverUrl.orElse("ws://10.0.2.2:8787").get()}\"",
             )
         }
         release {
